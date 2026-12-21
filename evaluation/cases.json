@@ -1,0 +1,50 @@
+[
+  {
+    "id": "exact-supported",
+    "reference": "The garden pilot launched in March 2024.",
+    "answer": "The garden pilot launched in March 2024.",
+    "expected": "SUPPORTED"
+  },
+  {
+    "id": "date-contradiction",
+    "reference": "The garden pilot launched in March 2024.",
+    "answer": "The garden pilot launched in January 2024.",
+    "expected": "UNSUPPORTED"
+  },
+  {
+    "id": "partial-evidence",
+    "reference": "The garden pilot launched in March 2024 with 50 volunteers.",
+    "answer": "The garden pilot launched in March 2024 with local schools.",
+    "expected": "UNCERTAIN"
+  },
+  {
+    "id": "negation-contradiction",
+    "reference": "The pilot did not charge an entry fee.",
+    "answer": "The pilot charged an entry fee.",
+    "expected": "UNSUPPORTED"
+  },
+  {
+    "id": "number-contradiction",
+    "reference": "The company has 50 employees.",
+    "answer": "The company has 500 employees.",
+    "expected": "UNSUPPORTED"
+  },
+  {
+    "id": "relationship-binding",
+    "reference": "The company has offices in India and 50 employees in the USA.",
+    "answer": "The company has 50 employees in India.",
+    "expected": "UNCERTAIN"
+  },
+  {
+    "id": "modality",
+    "reference": "The service may launch in June.",
+    "answer": "The service will launch in June.",
+    "expected": "UNCERTAIN"
+  },
+  {
+    "id": "paraphrase-semantic-target",
+    "reference": "The firm employs 50 people.",
+    "answer": "The company has 50 employees.",
+    "expected": "SUPPORTED"
+  }
+]

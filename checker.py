@@ -72,6 +72,11 @@ class ClaimResult:
     evidence: str
     evidence_id: str
     reason: str
+    mode: str = "fallback"
+    retrieval_score: float | None = None
+    entailment_score: float | None = None
+    contradiction_score: float | None = None
+    nli_label: str | None = None
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)

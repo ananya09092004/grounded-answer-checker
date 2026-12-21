@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from checker import check_answer, read_input
+from semantic import DEFAULT_EMBEDDING_MODEL, DEFAULT_NLI_MODEL, LocalSemanticGrounder, SemanticModelError, check_answer_semantic
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -18,6 +19,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--answer", required=True, help="Answer .txt, .md, or .markdown file")
     parser.add_argument(
         "--format", choices=("text", "json"), default="text", help="Output format (default: text)"
+    )
+    parser.add_argument(
+        "--mode", choices=("fallback", "semantic"), default="fallback",
+        help="Checking mode (default: fallback; semantic loads local models)",
+    )
+    parser.add_argument("--embedding-model", default=DEFAULT_EMBEDDING_MODEL, help="Local Sentence-Transformer model")
+    parser.add_argument("--nli-model", default=DEFAULT_NLI_MODEL, help="Local CrossEncoder NLI model")
+    parser.add_argument("--top-k", type=int, default=3, help="Semantic passages to retrieve (default: 3)")
+    parser.add_argument(
+        "--retrieval-threshold", type=float, default=0.30,
+        help="Minimum semantic retrieval similarity (default: 0.30)",
+    )
+    parser.add_argument(
+        "--entailment-threshold", type=float, default=0.60,
+        help="Minimum raw NLI entailment score (default: 0.60)",
     )
     return parser
 
@@ -30,6 +46,7 @@ def format_text(results: list) -> str:
                 [
                     f"Claim {index}: {result.claim}",
                     f"Verdict: {result.verdict}",
+                    f"Mode: {result.mode}",
                     f"Evidence ({result.evidence_id or 'none'}): {result.evidence or 'No reference passage available.'}",
                     f"Reason: {result.reason}",
                 ]
@@ -44,8 +61,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         reference = read_input(Path(args.reference))
         answer = read_input(Path(args.answer))
-        results = check_answer(reference, answer)
-    except (OSError, ValueError) as error:
+        if args.mode == "semantic":
+            grounder = LocalSemanticGrounder(args.embedding_model, args.nli_model)
+            results = check_answer_semantic(
+                reference, answer, grounder, top_k=args.top_k,
+                retrieval_threshold=args.retrieval_threshold,
+                entailment_threshold=args.entailment_threshold,
+            )
+        else:
+            results = check_answer(reference, answer)
+    except (OSError, ValueError, SemanticModelError) as error:
         parser.error(str(error))
 
     if args.format == "json":

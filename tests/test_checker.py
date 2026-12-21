@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from checker import SUPPORTED, UNCERTAIN, UNSUPPORTED, check_answer, extract_claims, read_input
+from semantic import NLIResult, RetrievedEvidence, SemanticModelError, check_answer_semantic
 
 
 REFERENCE = """# Pilot status
@@ -16,6 +17,25 @@ The community garden pilot launched in March 2024 with 50 volunteers.
 
 The project did not charge residents an entry fee. The council approved the pilot for one year.
 """
+
+
+class FakeSemanticGrounder:
+    """Controlled semantic backend: unit tests never load or download models."""
+
+    def __init__(self, label: str = "entailment", retrieval_score: float = 0.90) -> None:
+        self.label = label
+        self.retrieval_score = retrieval_score
+
+    def retrieve(self, claim, passages, top_k):
+        return [RetrievedEvidence(passage, self.retrieval_score) for passage in passages[:top_k]]
+
+    def infer_nli(self, claim, evidence):
+        scores = {
+            "entailment": (0.92, 0.04, 0.04),
+            "contradiction": (0.03, 0.94, 0.03),
+            "neutral": (0.10, 0.10, 0.80),
+        }[self.label]
+        return NLIResult(self.label, *scores)
 
 
 class GroundedAnswerCheckerTests(unittest.TestCase):
@@ -180,6 +200,61 @@ class GroundedAnswerCheckerTests(unittest.TestCase):
         )
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("does not exist", completed.stderr)
+
+    def test_fallback_result_identifies_fallback_mode(self) -> None:
+        result = check_answer(REFERENCE, "The community garden pilot launched in March 2024.")[0]
+        self.assertEqual(result.mode, "fallback")
+        self.assertIsNone(result.entailment_score)
+
+    def test_semantic_mode_supports_a_controlled_paraphrase(self) -> None:
+        result = check_answer_semantic(
+            "The firm employs 50 people.", "The company has 50 employees.", FakeSemanticGrounder()
+        )[0]
+        self.assertEqual(result.verdict, SUPPORTED)
+        self.assertEqual(result.mode, "semantic")
+        self.assertEqual(result.nli_label, "entailment")
+        self.assertIsNotNone(result.retrieval_score)
+
+    def test_semantic_mode_does_not_override_number_conflict(self) -> None:
+        result = check_answer_semantic(
+            "The company has 50 employees.", "The company has 500 employees.", FakeSemanticGrounder()
+        )[0]
+        self.assertEqual(result.verdict, UNSUPPORTED)
+        self.assertIn("number", result.reason.lower())
+
+    def test_semantic_mode_keeps_relationship_binding_guard(self) -> None:
+        result = check_answer_semantic(
+            "The company has offices in India and 50 employees in the USA.",
+            "The company has 50 employees in India.",
+            FakeSemanticGrounder(),
+        )[0]
+        self.assertEqual(result.verdict, UNCERTAIN)
+        self.assertIn("coordinated facts", result.reason)
+
+    def test_semantic_mode_returns_uncertain_for_neutral_nli(self) -> None:
+        result = check_answer_semantic(
+            "The firm employs 50 people.", "The company has 50 employees.",
+            FakeSemanticGrounder(label="neutral"),
+        )[0]
+        self.assertEqual(result.verdict, UNCERTAIN)
+
+    def test_semantic_mode_combines_retrieved_evidence(self) -> None:
+        reference = "The pilot launched in March 2024.\n\nIt served 50 volunteers."
+        result = check_answer_semantic(
+            reference, "The pilot launched in March 2024 with 50 volunteers.",
+            FakeSemanticGrounder(), top_k=2,
+        )[0]
+        self.assertEqual(result.verdict, SUPPORTED)
+        self.assertEqual(result.evidence_id, "P1, P2")
+        self.assertIn("50 volunteers", result.evidence)
+
+    def test_semantic_inference_errors_are_propagated(self) -> None:
+        class BrokenGrounder(FakeSemanticGrounder):
+            def infer_nli(self, claim, evidence):
+                raise SemanticModelError("controlled inference failure")
+
+        with self.assertRaisesRegex(SemanticModelError, "controlled"):
+            check_answer_semantic(REFERENCE, "The community garden pilot launched in March 2024.", BrokenGrounder())
 
 
 if __name__ == "__main__":
