@@ -1,0 +1,18 @@
+name: Verify fallback checker
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  fallback:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run standard-library unit tests
+        run: python -m unittest discover -v
+      - name: Run fallback regression guard
+        run: python evaluate.py --dataset evaluation/cases.json --min-accuracy 0.80

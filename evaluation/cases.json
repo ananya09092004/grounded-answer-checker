@@ -1,50 +1,27 @@
 [
-  {
-    "id": "exact-supported",
-    "reference": "The garden pilot launched in March 2024.",
-    "answer": "The garden pilot launched in March 2024.",
-    "expected": "SUPPORTED"
-  },
-  {
-    "id": "date-contradiction",
-    "reference": "The garden pilot launched in March 2024.",
-    "answer": "The garden pilot launched in January 2024.",
-    "expected": "UNSUPPORTED"
-  },
-  {
-    "id": "partial-evidence",
-    "reference": "The garden pilot launched in March 2024 with 50 volunteers.",
-    "answer": "The garden pilot launched in March 2024 with local schools.",
-    "expected": "UNCERTAIN"
-  },
-  {
-    "id": "negation-contradiction",
-    "reference": "The pilot did not charge an entry fee.",
-    "answer": "The pilot charged an entry fee.",
-    "expected": "UNSUPPORTED"
-  },
-  {
-    "id": "number-contradiction",
-    "reference": "The company has 50 employees.",
-    "answer": "The company has 500 employees.",
-    "expected": "UNSUPPORTED"
-  },
-  {
-    "id": "relationship-binding",
-    "reference": "The company has offices in India and 50 employees in the USA.",
-    "answer": "The company has 50 employees in India.",
-    "expected": "UNCERTAIN"
-  },
-  {
-    "id": "modality",
-    "reference": "The service may launch in June.",
-    "answer": "The service will launch in June.",
-    "expected": "UNCERTAIN"
-  },
-  {
-    "id": "paraphrase-semantic-target",
-    "reference": "The firm employs 50 people.",
-    "answer": "The company has 50 employees.",
-    "expected": "SUPPORTED"
-  }
+  {"id": "exact-supported", "reference": "The garden pilot launched in March 2024.", "answer": "The garden pilot launched in March 2024.", "expected": "SUPPORTED", "rationale": "The answer repeats the stated launch fact exactly."},
+  {"id": "normalised-plural-supported", "reference": "The sensor records samples every hour.", "answer": "The sensor records a sample every hour.", "expected": "SUPPORTED", "rationale": "Singular and plural wording express the same stated collection activity."},
+  {"id": "list-item-supported", "reference": "- The harbour opens at 09:00.\n- The harbour closes at 18:00.", "answer": "The harbour closes at 18:00.", "expected": "SUPPORTED", "rationale": "The second list item explicitly states the claimed closing time."},
+  {"id": "duplicate-supporting-passages", "reference": "The council approved the pilot.\n\nAfter review, the council approved the pilot.", "answer": "The council approved the pilot.", "expected": "SUPPORTED", "rationale": "Two independent passages state the same approval fact."},
+  {"id": "date-contradiction", "reference": "The garden pilot launched in March 2024.", "answer": "The garden pilot launched in January 2024.", "expected": "UNSUPPORTED", "rationale": "The source gives March, not January."},
+  {"id": "year-contradiction", "reference": "The archive reopened in 2023.", "answer": "The archive reopened in 2024.", "expected": "UNSUPPORTED", "rationale": "The claimed year conflicts with the source year."},
+  {"id": "number-contradiction", "reference": "The company has 50 employees.", "answer": "The company has 500 employees.", "expected": "UNSUPPORTED", "rationale": "The employee count conflicts with the stated count."},
+  {"id": "negation-contradiction", "reference": "The pilot did not charge an entry fee.", "answer": "The pilot charged an entry fee.", "expected": "UNSUPPORTED", "rationale": "The answer reverses the source's explicit negation."},
+  {"id": "status-contradiction", "reference": "The board rejected the proposal.", "answer": "The board approved the proposal.", "expected": "UNSUPPORTED", "rationale": "Approval conflicts with the source's rejection."},
+  {"id": "unrelated-claim", "reference": "The pilot planted herbs in the community garden.", "answer": "The pilot installed solar panels.", "expected": "UNSUPPORTED", "rationale": "The source provides no evidence about solar panels."},
+  {"id": "partial-evidence", "reference": "The garden pilot launched in March 2024 with 50 volunteers.", "answer": "The garden pilot launched in March 2024 with local schools.", "expected": "UNCERTAIN", "rationale": "Launch timing is supported, but participation by local schools is not."},
+  {"id": "extra-qualifier", "reference": "The release launched in May 2024.", "answer": "The release launched in May 2024 after successful tests.", "expected": "UNCERTAIN", "rationale": "The launch is supported, but the claimed test outcome is unstated."},
+  {"id": "modality", "reference": "The service may launch in June.", "answer": "The service will launch in June.", "expected": "UNCERTAIN", "rationale": "The source treats the launch as possible rather than definite."},
+  {"id": "modality-preserved", "reference": "The service may launch in June.", "answer": "The service may launch in June.", "expected": "SUPPORTED", "rationale": "The answer preserves the source's uncertainty."},
+  {"id": "relationship-binding", "reference": "The company has offices in India and 50 employees in the USA.", "answer": "The company has 50 employees in India.", "expected": "UNCERTAIN", "rationale": "The source mentions both terms but does not bind the employee count to India."},
+  {"id": "relationship-binding-person", "reference": "Asha leads sales in India and Ben leads engineering in the USA.", "answer": "Asha leads engineering in the USA.", "expected": "UNCERTAIN", "rationale": "The relevant names, roles, and locations occur, but in different facts."},
+  {"id": "cross-passage-support", "reference": "The pilot launched in March 2024.\n\nThe pilot recruited 50 volunteers.", "answer": "The pilot launched in March 2024 with 50 volunteers.", "expected": "SUPPORTED", "rationale": "Separate passages establish both stated facts about the same pilot."},
+  {"id": "paraphrase-semantic-target", "reference": "The firm employs 50 people.", "answer": "The company has 50 employees.", "expected": "SUPPORTED", "rationale": "The answer is an ordinary paraphrase of the staffing fact."},
+  {"id": "weekday-mismatch", "reference": "The archive opens at 09:00 on weekdays.", "answer": "The archive opens at 09:00 on weekends.", "expected": "UNSUPPORTED", "rationale": "Weekend opening conflicts with the source's weekday-only statement."},
+  {"id": "entity-role-mismatch", "reference": "Asha leads sales. Ben leads engineering.", "answer": "Asha leads engineering.", "expected": "UNSUPPORTED", "rationale": "Engineering is attributed to Ben, not Asha."},
+  {"id": "markdown-emphasis-supported", "reference": "The **Orion device** weighs 5 kilograms.", "answer": "The Orion device weighs 5 kilograms.", "expected": "SUPPORTED", "rationale": "Markdown emphasis does not change the stated fact."},
+  {"id": "hyphenated-term-supported", "reference": "The battery-powered sensor transmits hourly readings.", "answer": "The battery-powered sensor transmits hourly readings.", "expected": "SUPPORTED", "rationale": "The source directly states the full hyphenated claim."},
+  {"id": "opposite-status-disabled", "reference": "The feature is disabled.", "answer": "The feature is enabled.", "expected": "UNSUPPORTED", "rationale": "Enabled is the opposite of the source's disabled status."},
+  {"id": "conflicting-source-facts", "reference": "The permit was approved.\n\nThe permit was rejected.", "answer": "The permit was approved.", "expected": "UNCERTAIN", "rationale": "The source itself gives incompatible outcomes, so it cannot establish a definitive verdict."},
+  {"id": "missing-causal-link", "reference": "The park reopened in May. Visitor numbers increased in June.", "answer": "The park reopened in May because visitor numbers increased in June.", "expected": "UNCERTAIN", "rationale": "Both events are stated, but the causal relationship is not."}
 ]
