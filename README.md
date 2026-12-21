@@ -3,7 +3,7 @@
 A claim-level grounding checker for comparing an AI-generated answer with a supplied reference document. It supports two clearly labelled modes:
 
 - `fallback` (default): deterministic lexical retrieval and transparent rules; requires only Python's standard library.
-- `semantic`: local Sentence-Transformer retrieval plus local cross-encoder Natural Language Inference (NLI); requires the optional open-source dependencies in `requirements.txt`.
+- `semantic`: optional local Sentence-Transformer retrieval plus local cross-encoder Natural Language Inference (NLI); requires the open-source dependencies in `requirements.txt`.
 
 Both modes return exactly one verdict per claim:
 
@@ -11,7 +11,7 @@ Both modes return exactly one verdict per claim:
 - `UNSUPPORTED`: no sufficiently relevant passage supports the claim, or an explicit conflict is found.
 - `UNCERTAIN`: a relevant passage supports only part of the claim.
 
-Every result contains the original claim, an actual passage from the reference, its passage ID, explanation, and mode. Semantic results additionally expose raw retrieval/NLI values when available; these are model outputs, not calibrated factual-confidence scores. No paid API, API key, hosted database, or cloud inference service is used.
+Every result contains the original claim, actual reference passage(s), passage ID(s), an explanation, and mode. Semantic results additionally expose raw retrieval/NLI values when available; these are model outputs, not calibrated factual-confidence scores. No paid API, API key, hosted database, or cloud inference service is used.
 
 ## Architecture
 
@@ -23,7 +23,7 @@ reference ─> passage splitter ┘
 semantic mode: passages ─> MiniLM embeddings ─> top-k evidence ─> local NLI ─> verdict
 ```
 
-Semantic mode uses `sentence-transformers/all-MiniLM-L6-v2` for local retrieval and `cross-encoder/nli-deberta-v3-small` for local entailment, contradiction, or neutral inference. Similarity alone never produces `SUPPORTED`: NLI must establish entailment and deterministic contradiction, modality, number/date, negation, and relationship checks can override it.
+Semantic mode is designed to use `sentence-transformers/all-MiniLM-L6-v2` for local retrieval and `cross-encoder/nli-deberta-v3-small` for local entailment, contradiction, or neutral inference. Similarity alone never produces `SUPPORTED`: NLI must establish entailment and deterministic contradiction, modality, number/date, negation, and relationship checks can override it. The ordinary test suite uses fake semantic backends and does not verify real-model inference; do not treat semantic behavior as validated until the opt-in smoke test succeeds locally.
 
 ## Installation (Windows PowerShell)
 
@@ -89,7 +89,7 @@ The partially supported example has the correct launch month and year but adds a
 
 ### Reference passages and retrieval
 
-`extract_passages` removes simple Markdown presentation syntax (including headings) and sentence-splits each paragraph to keep returned evidence focused. Fallback mode scores passages by normalized token overlap. Semantic mode separately retrieves top-k passages from locally generated MiniLM embeddings.
+`extract_passages` removes simple Markdown presentation syntax (including headings) and sentence-splits each paragraph to keep returned evidence focused. Fallback mode scores passages by normalized token overlap and can combine passages only when they jointly cover every claim token and share a non-verb claim anchor. Semantic mode separately retrieves top-k passages from locally generated MiniLM embeddings.
 
 ### Verdicts and contradiction rules
 
@@ -115,7 +115,7 @@ Run the unit test suite from the project root. It uses controlled fake semantic 
 python -m unittest discover -v
 ```
 
-The tests cover supported, unsupported, paraphrase, and partially supported claims; Markdown cleanup; basic compound splitting; conflicting dates, numbers, negation, modality, and entity relationships; missing/invalid inputs; fallback identification; semantic inference errors; JSON; and CLI error behavior.
+The tests cover empty inputs, unrelated claims, supported and partially supported claims, fallback paraphrase limits, adjacent Markdown list items, compound claims with evidence from different passages, conflicting dates/numbers/negation/status, modality, relationship binding, evaluator validation, JSON, and CLI error behavior. Semantic integration tests use controlled fake backends; they do not demonstrate real model inference.
 
 The optional real-model smoke test is skipped unless explicitly requested after installing dependencies:
 
@@ -126,13 +126,15 @@ python -m unittest tests.test_semantic_smoke -v
 
 ## Evaluation
 
-`evaluation/cases.json` is a small labelled development dataset, not a benchmark. It includes support, contradiction, partial evidence, modality, relationship binding, and a paraphrase target.
+`evaluation/cases.json` is a 25-case manually labelled development dataset, not a benchmark. It includes direct support, Markdown/list parsing, contradictions, unrelated claims, partial evidence, modality, relationship binding, multi-passage evidence, paraphrases, conflicting source facts, and causal overreach. Every case records a short human rationale for its expected verdict. Cases contain exactly one extracted claim so the reported metrics cannot silently ignore additional claims.
 
 ```powershell
-python evaluate.py --dataset evaluation/cases.json
+python evaluate.py --dataset evaluation/cases.json --min-accuracy 0.80
 ```
 
-The script evaluates fallback predictions and reports actual accuracy, per-verdict precision/recall, a confusion matrix, false positives, and incorrect cases. Semantic performance is not claimed unless semantic mode is installed and evaluated separately.
+The script evaluates fallback predictions and reports actual accuracy, per-verdict precision/recall, a confusion matrix, false positives, and incorrect cases. `--min-accuracy` defaults to `0.80`; when the report falls below it, the command still prints the complete report but exits with status 1. This threshold is a regression guard for this small curated dataset, not a general accuracy guarantee. Expected labels are human judgements, not targets adjusted to fit the fallback; known lexical limitations therefore remain visible in the output. Semantic performance is not claimed unless real semantic mode is installed, successfully run, and evaluated separately.
+
+GitHub Actions runs the same standard-library unit suite and fallback evaluation on pushes and pull requests. It intentionally does not install model dependencies or download model weights.
 
 ## Limitations
 

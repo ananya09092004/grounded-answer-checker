@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 
-from checker import SUPPORTED, UNCERTAIN, UNSUPPORTED, check_answer, extract_claims, read_input
+from checker import SUPPORTED, UNCERTAIN, UNSUPPORTED, check_answer, extract_claims, extract_passages, read_input
+from evaluate import evaluate, main as evaluate_main
 from semantic import NLIResult, RetrievedEvidence, SemanticModelError, check_answer_semantic
 
 
@@ -61,6 +64,26 @@ class GroundedAnswerCheckerTests(unittest.TestCase):
         self.assertEqual(result.verdict, UNSUPPORTED)
         self.assertIn("negation", result.reason.lower())
 
+    def test_conflicting_status_is_unsupported(self) -> None:
+        result = check_answer("The board rejected the proposal.", "The board approved the proposal.")[0]
+        self.assertEqual(result.verdict, UNSUPPORTED)
+        self.assertIn("rejected", result.reason)
+
+    def test_conflicting_weekday_context_is_unsupported(self) -> None:
+        result = check_answer(
+            "The archive opens at 09:00 on weekdays.", "The archive opens at 09:00 on weekends."
+        )[0]
+        self.assertEqual(result.verdict, UNSUPPORTED)
+        self.assertIn("week", result.reason)
+
+    def test_conflicting_source_statuses_are_uncertain(self) -> None:
+        result = check_answer(
+            "The permit was approved.\n\nThe permit was rejected.", "The permit was approved."
+        )[0]
+        self.assertEqual(result.verdict, UNCERTAIN)
+        self.assertEqual(result.evidence_id, "P1, P2")
+        self.assertIn("conflicting", result.reason)
+
     def test_uncertain_reference_does_not_support_definite_claim(self) -> None:
         result = check_answer(
             "The service may launch in June.", "The service will launch in June."
@@ -81,8 +104,20 @@ class GroundedAnswerCheckerTests(unittest.TestCase):
         self.assertEqual(result.verdict, UNCERTAIN)
         self.assertIn("does not establish", result.reason)
 
+    def test_shared_date_does_not_create_a_false_date_conflict(self) -> None:
+        result = check_answer(
+            "The park reopened in May. Visitor numbers increased in June.",
+            "The park reopened in May because visitor numbers increased in June.",
+        )[0]
+        self.assertEqual(result.verdict, UNCERTAIN)
+        self.assertNotIn("reference gives month", result.reason)
+
     def test_unrelated_claim_is_unsupported(self) -> None:
         result = check_answer(REFERENCE, "The pilot installed solar panels.")[0]
+        self.assertEqual(result.verdict, UNSUPPORTED)
+
+    def test_lexical_fallback_does_not_claim_a_paraphrase_is_supported(self) -> None:
+        result = check_answer("The firm employs 50 people.", "The company has 50 employees.")[0]
         self.assertEqual(result.verdict, UNSUPPORTED)
 
     def test_basic_compound_claims_are_split(self) -> None:
@@ -93,13 +128,48 @@ class GroundedAnswerCheckerTests(unittest.TestCase):
         results = check_answer(REFERENCE, "The council approved the pilot and the project did not charge residents an entry fee.")
         self.assertEqual([result.verdict for result in results], [SUPPORTED, SUPPORTED])
 
+    def test_multiple_claims_can_use_different_supporting_passages(self) -> None:
+        reference = "The pilot launched in March 2024.\n\nThe council approved the pilot for one year."
+        results = check_answer(
+            reference,
+            "The pilot launched in March 2024 and the council approved the pilot for one year.",
+        )
+        self.assertEqual([result.verdict for result in results], [SUPPORTED, SUPPORTED])
+        self.assertEqual([result.evidence_id for result in results], ["P1", "P2"])
+
+    def test_anchored_multi_passage_evidence_can_support_one_claim(self) -> None:
+        result = check_answer(
+            "The pilot launched in March 2024.\n\nThe pilot recruited 50 volunteers.",
+            "The pilot launched in March 2024 with 50 volunteers.",
+        )[0]
+        self.assertEqual(result.verdict, SUPPORTED)
+        self.assertEqual(result.evidence_id, "P1, P2")
+        self.assertIn("50 volunteers", result.evidence)
+
     def test_markdown_is_cleaned(self) -> None:
         result = check_answer(REFERENCE, "## Result\n\nThe **community garden pilot** launched in March 2024.")[0]
         self.assertEqual(result.verdict, SUPPORTED)
 
+    def test_adjacent_markdown_list_items_are_separate_passages(self) -> None:
+        passages = extract_passages("- The harbour opens at 09:00.\n- The harbour closes at 18:00.")
+        self.assertEqual([passage.text for passage in passages], [
+            "The harbour opens at 09:00.",
+            "The harbour closes at 18:00.",
+        ])
+        result = check_answer(
+            "- The harbour opens at 09:00.\n- The harbour closes at 18:00.",
+            "The harbour closes at 18:00.",
+        )[0]
+        self.assertEqual(result.verdict, SUPPORTED)
+        self.assertEqual(result.evidence_id, "P2")
+
     def test_empty_answer_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "no checkable claims"):
             check_answer(REFERENCE, "   \n  ")
+
+    def test_empty_reference_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no readable passages"):
+            check_answer("   \n  ", "The pilot launched.")
 
     def test_empty_and_missing_input_files_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -255,6 +325,77 @@ class GroundedAnswerCheckerTests(unittest.TestCase):
 
         with self.assertRaisesRegex(SemanticModelError, "controlled"):
             check_answer_semantic(REFERENCE, "The community garden pilot launched in March 2024.", BrokenGrounder())
+
+    def test_evaluation_rejects_cases_with_multiple_claims(self) -> None:
+        cases = [{
+            "id": "two-claims",
+            "reference": "The pilot launched. The council approved it.",
+            "answer": "The pilot launched and the council approved it.",
+            "expected": SUPPORTED,
+        }]
+        with self.assertRaisesRegex(ValueError, "exactly one checkable claim"):
+            evaluate(cases)
+
+    def test_evaluation_allows_accuracy_exactly_at_threshold(self) -> None:
+        cases = [
+            {
+                "id": f"supported-{index}",
+                "reference": "The pilot launched.",
+                "answer": "The pilot launched.",
+                "expected": SUPPORTED,
+            }
+            for index in range(4)
+        ]
+        cases.append({
+            "id": "unsupported-paraphrase",
+            "reference": "The firm employs 50 people.",
+            "answer": "The company has 50 employees.",
+            "expected": SUPPORTED,
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory) / "cases.json"
+            dataset.write_text(json.dumps(cases), encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                exit_code = evaluate_main(["--dataset", str(dataset), "--min-accuracy", "0.80"])
+        self.assertEqual(exit_code, 0)
+
+    def test_evaluation_fails_below_threshold_after_printing_report(self) -> None:
+        cases = [{
+            "id": "unsupported-paraphrase",
+            "reference": "The firm employs 50 people.",
+            "answer": "The company has 50 employees.",
+            "expected": SUPPORTED,
+        }]
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory) / "cases.json"
+            dataset.write_text(json.dumps(cases), encoding="utf-8")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                exit_code = evaluate_main(["--dataset", str(dataset), "--min-accuracy", "0.80"])
+        self.assertEqual(exit_code, 1)
+        report = json.loads(output.getvalue())
+        self.assertIn("confusion_matrix", report)
+        self.assertIn("incorrect", report)
+
+    def test_evaluation_rejects_empty_dataset(self) -> None:
+        with self.assertRaisesRegex(ValueError, "at least one case"):
+            evaluate([])
+
+    def test_evaluation_rejects_invalid_dataset(self) -> None:
+        with self.assertRaisesRegex(ValueError, "invalid expected verdict"):
+            evaluate([{
+                "id": "invalid-label",
+                "reference": "The pilot launched.",
+                "answer": "The pilot launched.",
+                "expected": "MAYBE",
+            }])
+
+    def test_evaluation_dataset_has_labelled_diverse_cases(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        cases = json.loads((root / "evaluation" / "cases.json").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(cases), 25)
+        self.assertTrue(all(case["expected"] in {SUPPORTED, UNSUPPORTED, UNCERTAIN} for case in cases))
+        self.assertTrue(all(case.get("rationale") for case in cases))
 
 
 if __name__ == "__main__":

@@ -53,6 +53,10 @@ _OPPOSITES = {
     "available": "unavailable",
     "unavailable": "available",
 }
+_TEMPORAL_OPPOSITES = {
+    "weekday": "weekend",
+    "weekend": "weekday",
+}
 
 
 @dataclass(frozen=True)
@@ -112,9 +116,15 @@ def clean_markdown(text: str) -> str:
         if re.match(r"^\s{0,3}#{1,6}\s+", line):
             cleaned_lines.append("")
             continue
+        is_list_item = bool(re.match(r"^\s*(?:[-+*]|\d+[.)])\s+", line))
         line = re.sub(r"^\s*(?:[-+*]|\d+[.)])\s+", "", line)
         line = re.sub(r"(\*\*|__|\*|_)", "", line)
         cleaned_lines.append(line.strip())
+        # Keep adjacent Markdown list items as independent blocks.  Without
+        # this separator they are merged before passage splitting, contrary to
+        # extract_passages' documented list-item behaviour.
+        if is_list_item:
+            cleaned_lines.append("")
     return "\n".join(cleaned_lines)
 
 
@@ -225,6 +235,35 @@ def _status_conflict(claim: str, passage: str) -> tuple[str, str] | None:
     return None
 
 
+def _temporal_context_conflict(claim: str, passage: str) -> tuple[str, str] | None:
+    """Return an explicit weekday/weekend disagreement, if present."""
+    claim_tokens = {_normalise_token(token) for token in _raw_tokens(claim)}
+    passage_tokens = {_normalise_token(token) for token in _raw_tokens(passage)}
+    for left, right in _TEMPORAL_OPPOSITES.items():
+        if left in claim_tokens and right in passage_tokens:
+            return left, right
+    return None
+
+
+def _conflicting_source_passage(claim: str, passages: Iterable[Passage], selected: Passage) -> Passage | None:
+    """Find an explicit opposite status about the same minimally shared context.
+
+    A direct match is not sufficient evidence when another source passage says
+    the same named thing has the opposite status.  This stays deliberately
+    narrow: it only considers the fixed status-opposite list and requires at
+    least one content term other than the status word to be shared.
+    """
+    status_terms = set(_OPPOSITES) | set(_OPPOSITES.values())
+    claim_context = _content_tokens(claim) - status_terms
+    for passage in passages:
+        if passage.identifier == selected.identifier or not _status_conflict(claim, passage.text):
+            continue
+        passage_context = _content_tokens(passage.text) - status_terms
+        if claim_context & passage_context:
+            return passage
+    return None
+
+
 def _qualification_gap(claim: str, passage: str) -> str | None:
     """Detect a source's explicit uncertainty being made definite in a claim."""
     claim_modals = set(_raw_tokens(claim)) & _UNCERTAIN_MODALS
@@ -274,9 +313,9 @@ def _contradiction(claim: str, passage: str) -> str | None:
     """Return a narrow, explainable conflict reason, if one is evident."""
     claim_months, claim_years = _date_parts(claim)
     passage_months, passage_years = _date_parts(passage)
-    if claim_years and passage_years and claim_years != passage_years:
+    if claim_years and passage_years and claim_years.isdisjoint(passage_years):
         return f"The reference gives year {', '.join(sorted(passage_years))}, not {', '.join(sorted(claim_years))}."
-    if claim_months and passage_months and claim_months != passage_months:
+    if claim_months and passage_months and claim_months.isdisjoint(passage_months):
         return f"The reference gives month {', '.join(sorted(passage_months))}, not {', '.join(sorted(claim_months))}."
 
     claim_numbers, passage_numbers = _numbers(claim), _numbers(passage)
@@ -289,6 +328,10 @@ def _contradiction(claim: str, passage: str) -> str | None:
     opposite = _status_conflict(claim, passage)
     if opposite:
         return f"The claim says '{opposite[0]}', while the reference says '{opposite[1]}'."
+
+    temporal_opposite = _temporal_context_conflict(claim, passage)
+    if temporal_opposite:
+        return f"The claim says '{temporal_opposite[0]}', while the reference says '{temporal_opposite[1]}'."
     return None
 
 
@@ -298,6 +341,46 @@ def _score(claim: str, passage: Passage) -> tuple[int, float]:
     overlap = claim_tokens & passage_tokens
     coverage = len(overlap) / len(claim_tokens) if claim_tokens else 0.0
     return len(overlap), coverage
+
+
+def _anchor_tokens(text: str) -> set[str]:
+    """Return conservative topic tokens for linking evidence across passages."""
+    verb_tokens = {_normalise_token(token) for token in _VERBS}
+    return {
+        token
+        for token in _content_tokens(text)
+        if token not in verb_tokens
+        and not token.endswith(("ed", "ing"))
+        and not token.isdigit()
+        and token not in _MONTHS
+    }
+
+
+def _multi_passage_support(claim: str, passages: Iterable[Passage]) -> list[Passage] | None:
+    """Return jointly sufficient, anchored passages for a lexical claim.
+
+    This is intentionally narrower than unrestricted token union.  Every
+    selected passage must overlap the claim by at least two key terms and all
+    passages must share a non-verb claim anchor such as a project or entity
+    name.  That prevents combining facts that merely share a predicate.
+    """
+    claim_tokens = _content_tokens(claim)
+    relevant = [passage for passage in passages if _score(claim, passage)[0] >= 2]
+    if len(relevant) < 2:
+        return None
+
+    common_anchors: set[str] | None = None
+    covered_tokens: set[str] = set()
+    for passage in relevant:
+        if _contradiction(claim, passage.text) or _qualification_gap(claim, passage.text):
+            return None
+        covered_tokens.update(claim_tokens & _content_tokens(passage.text))
+        anchors = _anchor_tokens(claim) & _anchor_tokens(passage.text)
+        common_anchors = anchors if common_anchors is None else common_anchors & anchors
+
+    if covered_tokens == claim_tokens and common_anchors:
+        return relevant
+    return None
 
 
 def _best_passage(claim: str, passages: Iterable[Passage]) -> tuple[Passage | None, int, float]:
@@ -310,6 +393,7 @@ def _best_passage(claim: str, passages: Iterable[Passage]) -> tuple[Passage | No
 
 def check_claim(claim: str, passages: Iterable[Passage]) -> ClaimResult:
     """Classify one claim against reference passages using transparent rules."""
+    passages = list(passages)
     passage, overlap, coverage = _best_passage(claim, passages)
     if passage is None:
         return ClaimResult(
@@ -318,6 +402,15 @@ def check_claim(claim: str, passages: Iterable[Passage]) -> ClaimResult:
 
     claim_clean = " ".join(_raw_tokens(claim))
     passage_clean = " ".join(_raw_tokens(passage.text))
+    conflicting_passage = _conflicting_source_passage(claim, passages, passage)
+    if conflicting_passage:
+        return ClaimResult(
+            claim,
+            UNCERTAIN,
+            "\n".join((passage.text, conflicting_passage.text)),
+            f"{passage.identifier}, {conflicting_passage.identifier}",
+            "The reference contains conflicting explicit status facts for the same context.",
+        )
     if claim_clean and claim_clean in passage_clean:
         return ClaimResult(
             claim, SUPPORTED, passage.text, passage.identifier,
@@ -335,6 +428,16 @@ def check_claim(claim: str, passages: Iterable[Passage]) -> ClaimResult:
     qualification_gap = _qualification_gap(claim, passage.text) if overlap >= 2 else None
     if qualification_gap:
         return ClaimResult(claim, UNCERTAIN, passage.text, passage.identifier, qualification_gap)
+
+    supporting_passages = _multi_passage_support(claim, passages)
+    if supporting_passages:
+        return ClaimResult(
+            claim,
+            SUPPORTED,
+            "\n".join(item.text for item in supporting_passages),
+            ", ".join(item.identifier for item in supporting_passages),
+            "Multiple reference passages jointly cover the claim's key terms and shared context.",
+        )
 
     # A lexical checker should not call a claim fully grounded when it has
     # unmatched content words.  Extra qualifiers belong in UNCERTAIN instead.
